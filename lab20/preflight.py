@@ -168,8 +168,64 @@ def verify_pilot(out_dir: str | Path, expected_tasks: int = 3) -> list[str]:
         (report the offending task_id/trial/attempt);
       * no record ended with an environment problem: status 'error' or termination_reason 'infra_error'.
     """
-    # TODO(Pre-flight 3 – pilot check): implement the pilot checks listed in the docstring
-    raise NotImplementedError("TODO(Pre-flight 3 – pilot check)")
+    results_path = Path(out_dir) / "results.jsonl"
+    if not results_path.is_file():
+        return [f"missing {results_path}"]
+
+    recs = read_jsonl(results_path)
+    problems: list[str] = []
+
+    distinct_tasks = {r["task_id"] for r in recs if isinstance(r, dict) and isinstance(r.get("task_id"), str)}
+    if len(distinct_tasks) != expected_tasks:
+        problems.append(f"expected {expected_tasks} distinct task ids, found {len(distinct_tasks)}")
+
+    def _is_int(v) -> bool:
+        return isinstance(v, int) and not isinstance(v, bool)
+
+    def _matches_type(v, expected) -> bool:
+        if expected is int:
+            return _is_int(v)
+        if expected == (int, float):
+            return isinstance(v, (int, float)) and not isinstance(v, bool)
+        return isinstance(v, expected)
+
+    fresh = fresh_db_hash()
+    for idx, rec in enumerate(recs):
+        if not isinstance(rec, dict):
+            problems.append(f"record #{idx} is not a JSON object")
+            continue
+        label = f"{rec.get('task_id', f'row#{idx}')} (trial={rec.get('trial')}, attempt={rec.get('attempt')})"
+        for field, expected_type in PILOT_REQUIRED.items():
+            if field not in rec:
+                problems.append(f"{label}: missing required field '{field}'")
+            elif not _matches_type(rec[field], expected_type):
+                problems.append(f"{label}: field '{field}' has wrong type {type(rec[field]).__name__}")
+
+        status = rec.get("status")
+        if status not in {"pass", "fail", "error"}:
+            problems.append(f"{label}: invalid status {status!r}")
+
+        if isinstance(rec.get("agent_tokens"), dict):
+            for k in ("input", "cached_input", "output"):
+                if k not in rec["agent_tokens"] or not _is_int(rec["agent_tokens"][k]):
+                    problems.append(f"{label}: agent_tokens.{k} missing or not int")
+
+        if isinstance(rec.get("sim_tokens"), dict):
+            for k in ("input", "output"):
+                if k not in rec["sim_tokens"] or not _is_int(rec["sim_tokens"][k]):
+                    problems.append(f"{label}: sim_tokens.{k} missing or not int")
+
+        if isinstance(rec.get("initial_db_hash"), str) and rec["initial_db_hash"] != fresh:
+            problems.append(
+                f"{label}: dirty initial_db_hash ({rec['initial_db_hash'][:12]} != {fresh[:12]})"
+            )
+
+        if status == "error" or rec.get("termination_reason") == "infra_error":
+            problems.append(
+                f"{label}: environment problem (status={status!r}, termination_reason={rec.get('termination_reason')!r})"
+            )
+
+    return problems
 
 
 def should_fallback(health_events: list[dict], spent_usd: float, budget_usd: float,
@@ -184,5 +240,36 @@ def should_fallback(health_events: list[dict], spent_usd: float, budget_usd: flo
     Return (decision, reason) where reason is a short English sentence that mentions the longest streak in
     minutes (1 decimal) or the budget figures.
     """
-    # TODO(Pre-flight 4 – fallback rule): decide whether to switch to BFCL multi-turn
-    raise NotImplementedError("TODO(Pre-flight 4 – fallback rule)")
+    ordered = sorted(((datetime.fromisoformat(e["ts"]), e) for e in health_events), key=lambda pair: pair[0])
+    max_streak_min = 0.0
+    streak_start: datetime | None = None
+    for ts, ev in ordered:
+        if not ev.get("ok"):
+            if streak_start is None:
+                streak_start = ts
+            dur_min = (ts - streak_start).total_seconds() / 60.0
+            if dur_min > max_streak_min:
+                max_streak_min = dur_min
+        else:
+            streak_start = None
+
+    sim_outage = max_streak_min > window_min
+    over_budget = spent_usd > budget_usd
+    if sim_outage and over_budget:
+        return True, (
+            f"Switch to BFCL multi-turn: simulator failed continuously for {max_streak_min:.1f} min "
+            f"(> {window_min:.1f} min) and spend ${spent_usd:.2f} exceeded budget ${budget_usd:.2f}."
+        )
+    if sim_outage:
+        return True, (
+            f"Switch to BFCL multi-turn: continuous user-simulator failure streak lasted "
+            f"{max_streak_min:.1f} min (> {window_min:.1f} min)."
+        )
+    if over_budget:
+        return True, (
+            f"Switch to BFCL multi-turn: spend ${spent_usd:.2f} exceeded budget ${budget_usd:.2f}."
+        )
+    return False, (
+        f"Stay on tau2-bench-retail: longest simulator failure streak is {max_streak_min:.1f} min "
+        f"(<= {window_min:.1f} min) and spend ${spent_usd:.2f} is within budget ${budget_usd:.2f}."
+    )

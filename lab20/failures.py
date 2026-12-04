@@ -35,14 +35,70 @@ def classify_failure(rec: dict, task: dict, rules: dict, fresh_db: dict | None =
     fresh_db = fresh_db or load_fresh_db()
     calls = tool_calls_with_results(rec)
     good_writes = audit.successful_write_calls(rec)
-    # TODO(Block 3.8 – failure rules: infra & simulator): rules 5a and 4
-    raise NotImplementedError("TODO(Block 3.8 – failure rules: infra & simulator)")
-    # TODO(Block 3.9 – failure rule: tool error): rule 2 (unrecovered tool error)
-    raise NotImplementedError("TODO(Block 3.9 – failure rule: tool error)")
-    # TODO(Block 3.10 – failure rule: policy): rule 1 (replay, check before applying each write)
-    raise NotImplementedError("TODO(Block 3.10 – failure rule: policy)")
-    # TODO(Block 3.11 – failure rules: truncation & state): rule 5b, rule 3, else Other
-    raise NotImplementedError("TODO(Block 3.11 – failure rules: truncation & state)")
+
+    # Rule 5a: Harness / Infra Error
+    if rec.get("status") == "error" or rec.get("termination_reason") in {"infra_error", "max_turns"}:
+        return (
+            "Harness / Infra Error",
+            f"status={rec.get('status')}, termination_reason={rec.get('termination_reason')}",
+        )
+
+    # Rule 4: Simulator / Ambiguity Breakdown
+    sim_ev = audit.sim_drift_evidence(rec, task, fresh_db, rules)
+    if sim_ev is not None:
+        return "Simulator / Ambiguity Breakdown", sim_ev
+    if audit.has_uncertainty(rec, rules):
+        return "Simulator / Ambiguity Breakdown", "user simulator expressed uncertainty (ambiguity)"
+
+    # Rule 2: Tool Schema / Arg Error (unrecovered write tool error)
+    for idx, (tc, res) in enumerate(calls):
+        name = tc.get("name")
+        if name in WRITE_TOOLS and res.startswith("Error:"):
+            recovered = any(
+                later_tc.get("name") == name and not later_res.startswith("Error")
+                for later_tc, later_res in calls[idx + 1:]
+            )
+            if not recovered:
+                return "Tool Schema / Arg Error", f"unrecovered write error in {name}: {res}"
+
+    # Rule 1: Policy / Reasoning Violation
+    env = RetailEnv()
+    for tc in good_writes:
+        name, args = tc["name"], tc["arguments"]
+        viol = check_action(env.db, name, args)
+        if viol:
+            return "Policy / Reasoning Violation", f"{name} violated {', '.join(viol)}"
+        env.call(name, args)
+
+    # Rule 5b: Harness / Infra Error (tool output truncated and no write succeeded)
+    if not good_writes and any(
+        TRUNC in (m.get("content") or "")
+        for m in rec.get("messages", [])
+        if m.get("role") == "tool"
+    ):
+        return "Harness / Infra Error", f"tool output contains {TRUNC!r} with no successful write call"
+
+    # Rule 3: Context / State Tracking Loss
+    golden_actions = task.get("golden_actions", [])
+    if len(good_writes) < len(golden_actions):
+        return (
+            "Context / State Tracking Loss",
+            f"performed {len(good_writes)} successful write(s) < {len(golden_actions)} golden action(s)",
+        )
+    golden_orders = {
+        a["arguments"]["order_id"]
+        for a in golden_actions
+        if "order_id" in a.get("arguments", {})
+    }
+    for tc in good_writes:
+        oid = tc.get("arguments", {}).get("order_id")
+        if oid is not None and oid not in golden_orders:
+            return (
+                "Context / State Tracking Loss",
+                f"wrote to order {oid} not touched by golden actions ({sorted(golden_orders)})",
+            )
+
+    return OTHER_BUCKET, "end-state mismatch not explained by rules 1-5"
 
 
 def failure_breakdown(records: list[dict], tasks: dict, rules: dict) -> list[dict]:
@@ -62,5 +118,21 @@ def prioritise(rows: list[dict], leverage: dict[str, float]) -> list[dict]:
     """Frequency x Fix-Leverage matrix. One row per bucket in FAILURE_BUCKETS + [OTHER_BUCKET] with keys
     bucket, count, share (= count / total failures, round 4), leverage, priority_score (= share * leverage,
     round 4), rank (1 = highest score; ties broken by higher count, then bucket name). Sorted by rank."""
-    # TODO(Block 3.12 – prioritisation): Frequency x Fix-Leverage ranking
-    raise NotImplementedError("TODO(Block 3.12 – prioritisation)")
+    counts = Counter(r["bucket"] for r in rows)
+    total = len(rows)
+    items: list[dict] = []
+    for bucket in FAILURE_BUCKETS + [OTHER_BUCKET]:
+        cnt = counts[bucket]
+        share = (cnt / total) if total else 0.0
+        lev = float(leverage.get(bucket, 0.0))
+        items.append({
+            "bucket": bucket,
+            "count": cnt,
+            "share": round(share, 4),
+            "leverage": lev,
+            "priority_score": round(share * lev, 4),
+        })
+    items.sort(key=lambda r: (-r["priority_score"], -r["count"], r["bucket"]))
+    for rank, item in enumerate(items, start=1):
+        item["rank"] = rank
+    return items

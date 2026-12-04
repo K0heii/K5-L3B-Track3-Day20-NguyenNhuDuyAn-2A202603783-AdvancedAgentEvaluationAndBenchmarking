@@ -1,6 +1,7 @@
 """python -m lab20 {preflight|audit|ofat|baseline|manifest|report|all} [--team NAME] [--force]"""
 import argparse
 import json
+import sys
 
 from . import pipeline
 
@@ -11,6 +12,7 @@ def main() -> None:
     p.add_argument("--team", default=None, help="team name written into baseline_manifest.yaml")
     p.add_argument("--force", action="store_true", help="report: overwrite report_individual.md even if edited")
     a = p.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8")  # Vietnamese commentary crashes cp1252 consoles
     steps = ["preflight", "audit", "ofat", "baseline", "manifest", "report"] if a.step == "all" else [a.step]
     for s in steps:
         print(f"== {s} ==")

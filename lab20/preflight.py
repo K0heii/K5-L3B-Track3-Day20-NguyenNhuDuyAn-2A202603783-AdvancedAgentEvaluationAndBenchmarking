@@ -60,7 +60,7 @@ def tree_sha256(root: str | Path) -> str:
 
 
 def verify_pin(bench_dir: str | Path) -> dict:
-    pin = json.loads((Path(bench_dir) / "PIN.json").read_text())
+    pin = json.loads((Path(bench_dir) / "PIN.json").read_text(encoding="utf-8"))
     computed = tree_sha256(bench_dir)
     return {"commit_sha": pin["commit_sha"], "expected_tree_sha256": pin["tree_sha256"],
             "computed_tree_sha256": computed, "ok": computed == pin["tree_sha256"]}
@@ -70,7 +70,7 @@ def verify_harness_pin(harness_dir: str | Path) -> dict:
     """Does the harness folder still match the release published by the instructor (agent_harness/PIN.json)?
     At C-M1 it must: the baseline is measured on the released harness. From N21 on, the team changes the harness
     and the manifest records the team's own git commit plus the release it started from."""
-    pin = json.loads((Path(harness_dir) / "PIN.json").read_text())
+    pin = json.loads((Path(harness_dir) / "PIN.json").read_text(encoding="utf-8"))
     computed = tree_sha256(harness_dir)
     return {"release_sha": pin["release_sha"], "expected_tree_sha256": pin["tree_sha256"],
             "computed_tree_sha256": computed, "ok": computed == pin["tree_sha256"]}
@@ -84,7 +84,7 @@ def check_lockfile(lock_path: str | Path) -> dict:
     """Offline equivalent of `uv sync --frozen`: every ``package==version`` line of the lockfile must match the
     installed distribution. Returns {"ok", "python", "packages": {name: installed}, "mismatches": [...]}."""
     packages, mismatches = {}, []
-    for line in Path(lock_path).read_text().splitlines():
+    for line in Path(lock_path).read_text(encoding="utf-8").splitlines():
         line = line.split("#", 1)[0].strip()
         if not line:
             continue
@@ -109,7 +109,7 @@ def verify_checksums(sums_file: str | Path) -> dict[str, bool]:
     A file listed but missing on disk is reported as False (never raise)."""
     base = Path(sums_file).parent
     out = {}
-    for line in Path(sums_file).read_text().splitlines():
+    for line in Path(sums_file).read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue

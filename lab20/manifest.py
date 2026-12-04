@@ -74,7 +74,7 @@ def build_manifest(team_name: str, baseline: dict, exclusions: list[dict], k: in
     """
     registry = load_yaml(CONFIG / "models.yaml")
     guard = load_yaml(CONFIG / "eval_config.yaml")["guardrails"]
-    pin = json.loads((BENCH_DIR / "PIN.json").read_text())
+    pin = json.loads((BENCH_DIR / "PIN.json").read_text(encoding="utf-8"))
     rel = baseline["reliability"]
     econ = baseline["economics"]
 

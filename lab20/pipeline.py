@@ -63,7 +63,7 @@ def step_baseline() -> dict:
     write_csv(REPORTS / "failure_priority.csv", prio,
               ["rank", "bucket", "count", "share", "leverage", "priority_score"])
     other_share = next(p["share"] for p in prio if p["bucket"] == OTHER_BUCKET)
-    meta = {"domain": "tau2-bench-retail", "benchmark_commit_sha": json.loads((BENCH_DIR / "PIN.json").read_text())["commit_sha"],
+    meta = {"domain": "tau2-bench-retail", "benchmark_commit_sha": json.loads((BENCH_DIR / "PIN.json").read_text(encoding="utf-8"))["commit_sha"],
             "N": rel["N_tasks"], "k": K, "n": N_TRIALS, "simulator": load_yaml(CONFIG / "models.yaml")["simulators"][
                 BASELINE_CONFIG["simulator"]]["snapshot"], "config": BASELINE_CONFIG, "runner_spent_usd": summary["spent_usd"]}
     result = {"metadata": meta, "reliability": rel, "economics": econ, "other_share": other_share,
@@ -73,8 +73,8 @@ def step_baseline() -> dict:
 
 
 def step_manifest(team_name: str) -> dict:
-    baseline = json.loads((REPORTS / "baseline_metrics.json").read_text())
-    excl = json.loads((REPORTS / "audit_exclusions.json").read_text())["exclusions"]
+    baseline = json.loads((REPORTS / "baseline_metrics.json").read_text(encoding="utf-8"))
+    excl = json.loads((REPORTS / "audit_exclusions.json").read_text(encoding="utf-8"))["exclusions"]
     m = manifest.build_manifest(team_name, baseline, excl, K, N_TRIALS, **BASELINE_CONFIG)
     manifest.write_manifest(m, ROOT / "baseline_manifest.yaml")
     return m
@@ -111,7 +111,7 @@ def check_integrity() -> list[str]:
     pre = REPORTS / "preflight.json"
     if not pre.exists():
         problems.append("reports/preflight.json missing (run `python -m lab20 preflight` first)")
-    elif not json.loads(pre.read_text()).get("ok"):
+    elif not json.loads(pre.read_text(encoding="utf-8")).get("ok"):
         problems.append("reports/preflight.json records a failed preflight")
     return problems
 

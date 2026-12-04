@@ -393,5 +393,5 @@ def run_block1() -> dict:
 
 def read_json_ids(path) -> list[str]:
     import json
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     return data["task_ids"] if isinstance(data, dict) else data

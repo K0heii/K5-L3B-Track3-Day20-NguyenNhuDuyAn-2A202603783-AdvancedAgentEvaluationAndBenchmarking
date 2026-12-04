@@ -1,0 +1,2 @@
+# Keep bytes exactly as committed: pinned benchmark/slice hashes break if Git converts line endings.
+* -text

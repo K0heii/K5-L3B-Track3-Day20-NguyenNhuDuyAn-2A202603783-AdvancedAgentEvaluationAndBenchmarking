@@ -323,7 +323,7 @@ def commentary(rows: list[dict]) -> str:
 
 def run_block2(n_trials: int = 2, budget_per_run: float = 15.0) -> dict:
     task_file = SLICES / "retail_dev_task_ids.json"
-    reference = json.loads((SLICES / "reference_score.json").read_text())
+    reference = json.loads((SLICES / "reference_score.json").read_text(encoding="utf-8"))
     results = run_ofat(task_file, n_trials, budget_per_run, RUNS / "ofat")
     rows = attribution_table(results, reference)
     write_csv(REPORTS / "ofat_attribution.csv", rows, OFAT_COLUMNS)
